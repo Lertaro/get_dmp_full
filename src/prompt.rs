@@ -40,16 +40,39 @@ pub(crate) fn ready() -> bool {
     )
 }
 
-/// Asks which kind of problem this is, because the two answers collect almost nothing in common: a
-/// wrong order is answered by the ranking log and the settings, and a crash by the dump and the crash
-/// artifacts. Asked second, after the reproduction is confirmed, so a person who cancelled never sees
-/// it.
+/// A ranking report skips crash evidence and memory dumps.
 pub(crate) fn ranking() -> bool {
     ask(
         Buttons::YesNo,
         t("prompt.ranking.body"),
         t("prompt.ranking.title"),
     )
+}
+
+/// The dialog helper always selects the first button. Consent must default to No.
+pub(crate) fn include_settings() -> bool {
+    const MB_YESNO: u32 = 0x0004;
+    const MB_ICONWARNING: u32 = 0x0030;
+    const MB_DEFBUTTON2: u32 = 0x0100;
+    const MB_SETFOREGROUND: u32 = 0x10000;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(
+            owner: *mut std::ffi::c_void,
+            text: *const u16,
+            title: *const u16,
+            style: u32,
+        ) -> i32;
+    }
+
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<_>>();
+    let body = wide(t("prompt.settings.body"));
+    let title = wide(t("prompt.settings.title"));
+    let style = MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND;
+    // SAFETY: An owner is optional. Both NUL-terminated UTF-16 buffers live until the dialog returns.
+    let answer = unsafe { MessageBoxW(std::ptr::null_mut(), body.as_ptr(), title.as_ptr(), style) };
+    answer == IDYES
 }
 
 /// Decides the dump type, so it is only asked while a target process is running.

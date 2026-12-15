@@ -54,6 +54,7 @@ fn collect(zip_override: Option<PathBuf>, no_dump: bool, ranking: bool) -> io::R
     // Which report this is decides most of the run, so it is asked before anything is read. Given on
     // the command line, it is not asked again.
     let ranking = ranking || prompt::ranking();
+    let include_settings = prompt::include_settings();
 
     // The finished ZIP is the only deliverable of the program folder. A release build collects
     // into %TEMP%; a debug build keeps the scratch session next to the working directory.
@@ -72,7 +73,8 @@ fn collect(zip_override: Option<PathBuf>, no_dump: bool, ranking: bool) -> io::R
         std::process::id(),
     );
     let work_dir = work_root.join(&session);
-    fs::create_dir_all(&work_dir)?;
+    // Never reuse a directory that could contain settings from an earlier run.
+    fs::create_dir(&work_dir)?;
     let log = ErrorLog::new(&work_dir)?;
 
     // The bundle lands in the working directory unless --zip said otherwise, so a double-clicked
@@ -98,21 +100,15 @@ fn collect(zip_override: Option<PathBuf>, no_dump: bool, ranking: bool) -> io::R
 
     // Machine, permission and runtime details belong in every bundle, dump or no dump.
     system::collect(&work_dir, &log, &origins);
+    status::step(t("status.logs"), || {
+        logs::collect(&work_dir, &log, &origins, include_settings)
+    });
     let mut dump = "none";
     let mut uncompressed = false;
     if ranking {
-        // A wrong order is answered by the settings, the ranking log and the window that is on
-        // screen. The event log, the error reports, the dumps already on disk and a fresh dump
-        // describe a failure, so a ranking run reads none of them and asks about none of them.
-        diagnostics::collect_state(&work_dir, &log, &origins);
         dump = "skipped";
     } else {
-        // Logs and previously written crash artifacts describe the failure just as well while
-        // the app is still running, so they are collected before the dump decision.
-        diagnostics::collect(&work_dir, &log, &origins);
-        // A dump of the heap answers "why did it grow", not "why is this row third". A wrong result or
-        // a wrong order is a state question, so --no-dump trades a few hundred megabytes and minutes of
-        // stalling for the settings and the ranking log, which is what the answer is in.
+        diagnostics::collect_crash_evidence(&work_dir, &log);
         let memory =
             !no_dump && matches!(&processes, Ok(list) if !list.is_empty()) && prompt::memory();
         // An unsuccessful query is not evidence that all target processes have stopped.

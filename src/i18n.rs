@@ -182,15 +182,14 @@ const ZH_ENTRIES: &[(Key, &str)] = &[
     ("help.title", "Lertaro 诊断包收集工具"),
     (
         "help.summary",
-        "把 Lertaro 崩溃、闪退或功能异常后排查所需的资料一次性收集到一个 ZIP，交给开发者分析。\n\
-         全程在本机完成：程序不联网、不上传任何数据。",
+        "在本机生成 Lertaro 诊断包（ZIP）。设置文件和备份默认不打包，程序不会自动上传。",
     ),
     (
         "help.usage",
         "用法：\n  get_dump_full.exe                直接运行，按提示完成采集与打包\n  \
-         get_dump_full.exe --zip <路径>   指定诊断包落点：以 .zip 结尾按该名字写，否则当作目录\n  \
-         get_dump_full.exe --no-dump      不抓内存转储：结果不对、界面异常这类问题用这个\n  \
-         get_dump_full.exe --ranking      排序问题专用：不查崩溃证据也不抓转储，弹窗里的那一问省了",
+         get_dump_full.exe --zip <路径>   指定保存目录或以 .zip 结尾的文件名\n  \
+         get_dump_full.exe --no-dump      跳过新转储，仍会收集已有的崩溃转储\n  \
+         get_dump_full.exe --ranking      直接选择排序问题，跳过崩溃报告、错误事件和所有转储",
     ),
     (
         "help.location",
@@ -216,17 +215,24 @@ const ZH_ENTRIES: &[(Key, &str)] = &[
     ("prompt.ready.title", "Lertaro 诊断 · 准备确认"),
     (
         "prompt.ready.body",
-        "你是否已准备完毕，当前复现了 bug？\n\
-         如果是搜索相关的 bug，请将复现问题的 Lertaro 窗口置顶（鼠标中键点击搜索框的 Lertaro 图标）。\n\
-         点“确定”开始抓取，点“取消”结束本次运行。",
+        "已经复现问题了吗？\n\
+         如果是搜索问题，请用鼠标中键点击搜索框里的 Lertaro 图标，将出问题的窗口置顶。\n\
+         点“确定”继续，点“取消”退出。",
     ),
     ("prompt.ranking.title", "Lertaro 诊断 · 问题类型"),
     (
         "prompt.ranking.body",
-        "这次的问题是不是搜索结果排序不对（该靠前的排到了后面、类型顺序不对、结果少了一条）？\n\
-         选“是”只收排运用得上的东西：设置、排名校准记录、应用日志和系统信息，不查崩溃事件，\
-         也不抓内存转储，几秒钟就完。\n\
-         选“否”按崩溃流程继续，之后会再问一次转储类型。",
+        "搜索结果顺序不对，或者少了某条结果吗？\n\
+         选“是”收集排序记录、应用日志和系统信息，跳过崩溃报告、错误事件和所有转储。\n\
+         如果是崩溃、卡顿或其他问题，请选“否”。",
+    ),
+    ("prompt.settings.title", "Lertaro 诊断 · 设置文件与隐私"),
+    (
+        "prompt.settings.body",
+        "要把 Lertaro 的用户、插件和机器设置文件及其备份加入这次的诊断包吗？\n\n\
+         这些文件可能含有个人路径、搜索规则和插件配置等隐私信息。上传诊断包后，接收方可以看到文件的全部内容。\n\n\
+         选“是”会将这些文件原样打包。选“否”（默认）会跳过它们，继续收集其他诊断资料。\n\
+         程序不会自动上传。",
     ),
     ("prompt.memory.title", "Lertaro 诊断 · 转储类型"),
     (
@@ -268,15 +274,15 @@ const EN_ENTRIES: &[(Key, &str)] = &[
     ("help.title", "Lertaro diagnostic bundle collector"),
     (
         "help.summary",
-        "Collects everything needed to diagnose a Lertaro crash, sudden exit or malfunction into \
-         one ZIP for the developer.\nEverything runs on this machine: the program never uploads anything.",
+        "Creates a Lertaro diagnostic ZIP on this computer. Settings and backups are excluded by default.\n\
+         The tool never uploads the ZIP automatically.",
     ),
     (
         "help.usage",
         "Usage:\n  get_dump_full.exe                run it and follow the prompts\n  \
          get_dump_full.exe --zip <path>   where the bundle goes: a name ending in .zip, or a folder\n  \
-         get_dump_full.exe --no-dump      skip the memory dump: for wrong results or UI issues\n  \
-         get_dump_full.exe --ranking      a ranking report: no crash evidence, no dump, and no extra question",
+         get_dump_full.exe --no-dump      skip new dumps, but still collect existing crash dumps\n  \
+         get_dump_full.exe --ranking      select ranking mode and skip error events, crash reports and all dumps",
     ),
     (
         "help.location",
@@ -303,20 +309,30 @@ const EN_ENTRIES: &[(Key, &str)] = &[
     ("prompt.ready.title", "Lertaro Diagnostics · Ready check"),
     (
         "prompt.ready.body",
-        "Are you ready - is the bug reproduced on screen?\n\
-         For a search related bug, bring the Lertaro window showing the problem to the front \
-         (middle-click the Lertaro icon in the search box).\n\
-         Choose OK to start the capture, or Cancel to end this run.",
+        "Have you reproduced the problem?\n\
+         For a search issue, middle-click the Lertaro icon in the search box to keep the window on top.\n\
+         Choose OK to continue or Cancel to exit.",
     ),
     ("prompt.ranking.title", "Lertaro Diagnostics · Problem type"),
     (
         "prompt.ranking.body",
-        "Is this a wrong search result order - a row that belongs higher sits lower, the type order \
-         is wrong, or a result is missing?\n\
-         Yes collects only what a ranking report uses: the settings, the ranking calibration log, the \
-         application logs and the system information. No crash evidence and no memory dump, done in \
-         seconds.\n\
-         No continues as a failure report and asks about the dump type next.",
+        "Are search results out of order or missing?\n\
+         Choose Yes to collect ranking records, app logs and system information. This skips error events, \
+         crash reports and all dumps.\n\
+         Choose No for crashes, freezes or other issues.",
+    ),
+    (
+        "prompt.settings.title",
+        "Lertaro Diagnostics · Settings and privacy",
+    ),
+    (
+        "prompt.settings.body",
+        "Include Lertaro user, plugin and machine settings files and their backups in this ZIP?\n\n\
+         These files may contain private information such as folder paths, search rules and plugin settings. \
+         Anyone you share the ZIP with can read their full contents.\n\n\
+         Choose Yes to include the files as they are. Choose No (default) to skip them and continue \
+         collecting other diagnostics.\n\
+         The tool will not upload anything automatically.",
     ),
     ("prompt.memory.title", "Lertaro Diagnostics · Dump type"),
     (

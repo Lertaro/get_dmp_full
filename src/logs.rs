@@ -43,11 +43,16 @@ const FOLDER_NAMES: &str = "folders.txt";
 /// A portable copy keeps its state in a `Data` folder beside its executable instead of in the
 /// AppData folders. On a machine carrying both forms, reading only AppData put the logs of the
 /// copy that never ran in the bundle, so each running copy is read from its own side.
-pub(crate) fn collect(work_dir: &Path, log: &ErrorLog, origins: &[Option<PathBuf>]) {
+pub(crate) fn collect(
+    work_dir: &Path,
+    log: &ErrorLog,
+    origins: &[Option<PathBuf>],
+    include_settings: bool,
+) {
     let (data, app_data) = sources(origins, log);
 
     for directory in data {
-        collect_portable(work_dir, log, &directory);
+        collect_portable(work_dir, log, &directory, include_settings);
     }
     if app_data {
         for (variable, relative_source, relative_destination) in APP_DATA {
@@ -60,6 +65,7 @@ pub(crate) fn collect(work_dir: &Path, log: &ErrorLog, origins: &[Option<PathBuf
                 &work_dir.join(relative_destination),
                 &base.join(relative_source),
                 log,
+                include_settings,
             );
         }
     }
@@ -84,7 +90,7 @@ fn sources(origins: &[Option<PathBuf>], log: &ErrorLog) -> (Vec<PathBuf>, bool) 
 
 /// The logs and data files under a `Data` folder, kept apart from the AppData ones so a machine
 /// that runs one form and has the other installed loses neither.
-fn collect_portable(work_dir: &Path, log: &ErrorLog, data: &Path) {
+fn collect_portable(work_dir: &Path, log: &ErrorLog, data: &Path, include_settings: bool) {
     // The executable folder names the copy inside the bundle, because two portable copies on one
     // machine each keep their own `Data`.
     let folder = data
@@ -99,7 +105,7 @@ fn collect_portable(work_dir: &Path, log: &ErrorLog, data: &Path) {
     // that shape too, so both go through the same door. The machine needs no dated name: there is
     // one of it per copy.
     let machine = data.join("Machine");
-    collect_state(&root.join("machine"), &machine, log);
+    collect_state(&root.join("machine"), &machine, log, include_settings);
     named.push(("machine".to_owned(), machine));
 
     let users = data.join("Users");
@@ -113,20 +119,27 @@ fn collect_portable(work_dir: &Path, log: &ErrorLog, data: &Path) {
         };
         // Every user of a portable copy gets a folder of their own, named by a hash of their SID.
         let source = entry.path();
-        let name = label(
-            settings_stamp(&source, log),
-            &entry.file_name().to_string_lossy(),
+        let stamp = if include_settings {
+            settings_stamp(&source, log)
+        } else {
+            None
+        };
+        let name = label(stamp, &entry.file_name().to_string_lossy());
+        collect_state(
+            &root.join("user").join(&name),
+            &source,
+            log,
+            include_settings,
         );
-        collect_state(&root.join("user").join(&name), &source, log);
         named.push((name, source));
     }
     write_names(&root, &named, log);
 }
 
 /// Everything worth reading from one state folder, wherever that folder lives.
-fn collect_state(destination: &Path, source: &Path, log: &ErrorLog) {
+fn collect_state(destination: &Path, source: &Path, log: &ErrorLog, include_settings: bool) {
     copy_logs(&source.join("logs"), &destination.join("logs"), log);
-    copy_data(source, &destination.join("data"), log);
+    copy_data(source, &destination.join("data"), log, include_settings);
 }
 
 /// The name a state folder gets inside the bundle.
@@ -189,7 +202,7 @@ fn settings_stamp(source: &Path, log: &ErrorLog) -> Option<String> {
 /// The settings and the ranking log of one folder, copied flat into `destination`. Nothing else in
 /// the folder: a portable copy keeps a TLS private key and an index cache next door, and the bundle
 /// goes to someone else.
-fn copy_data(source: &Path, destination: &Path, log: &ErrorLog) {
+fn copy_data(source: &Path, destination: &Path, log: &ErrorLog, include_settings: bool) {
     // A folder of an account that never saved has no settings, which is a normal answer and not a
     // failure to record.
     if !log
@@ -205,30 +218,25 @@ fn copy_data(source: &Path, destination: &Path, log: &ErrorLog) {
         let Some(entry) = log.report("LOGS", source.display(), entry) else {
             continue;
         };
-        if !is_collected(&entry.file_name()) {
+        let name = entry.file_name();
+        if !(is_events(&name) || (include_settings && is_settings(&name))) {
             continue;
         }
         let path = entry.path();
         let _ = log.report(
             "LOGS",
             path.display(),
-            fs::create_dir_all(destination)
-                .and_then(|()| fs::copy(&path, destination.join(entry.file_name()))),
+            fs::create_dir_all(destination).and_then(|()| fs::copy(&path, destination.join(name))),
         );
     }
 }
 
-/// Whether a name is a file the bundle wants: a settings file or the ranking log, with the
-/// rotations either of them writes.
-fn is_collected(name: &OsStr) -> bool {
-    is_settings(name) || is_events(name)
-}
-
 /// Whether a name is one of the settings files or a rotation of one.
-fn is_settings(name: &OsStr) -> bool {
+pub(crate) fn is_settings(name: &OsStr) -> bool {
     let Some(name) = name.to_str() else {
         return false;
     };
+    let name = name.to_ascii_lowercase();
     SETTINGS.iter().any(|stem| {
         let Some(rest) = name.strip_prefix(stem) else {
             return false;
@@ -305,6 +313,10 @@ fn push(list: &mut Vec<PathBuf>, data: PathBuf) {
 }
 
 pub(crate) fn copy_path(source: &Path, destination: &Path, log: &ErrorLog) -> io::Result<()> {
+    // Only copy_data may include settings. Log and crash report trees can contain copies too.
+    if source.file_name().is_some_and(is_settings) {
+        return Ok(());
+    }
     if fs::symlink_metadata(source)?.is_dir() {
         let entries = fs::read_dir(source)?;
         fs::create_dir_all(destination)?;
@@ -431,7 +443,7 @@ mod tests {
         // A folder that holds neither a log nor a setting is visited and lands nowhere.
         fs::create_dir_all(portable.join("Data/Users/cccc")).unwrap();
 
-        collect_portable(&work, &log, &portable.join("Data"));
+        collect_portable(&work, &log, &portable.join("Data"), false);
         let root = portable_root(&work, &portable);
         for hash in ["aaaa", "bbbb"] {
             assert_eq!(
@@ -446,6 +458,65 @@ mod tests {
         );
     }
 
+    #[test]
+    fn declining_settings_keeps_portable_logs_and_rankings_without_dating_accounts() {
+        let portable = fixture("no-settings", true);
+        let log = log_in(&portable);
+        let work = portable.join("bundle");
+        let data = portable.join("Data");
+        let account = data.join("Users/abcd1234");
+        fs::create_dir_all(account.join("logs/old")).unwrap();
+        fs::write(data.join("Machine/machine-settings.json"), "{}").unwrap();
+        fs::write(data.join("Machine/machine-settings.json.bak.1"), "{}").unwrap();
+        for name in [
+            "user-settings.json",
+            "user-settings.json.bak.1",
+            "plugin-settings.legacy-2.json",
+            "logs/old/PLUGIN-SETTINGS.JSON",
+            "logs/old/user-settings.json.bak.2",
+        ] {
+            fs::write(account.join(name), "{}").unwrap();
+        }
+        fs::write(account.join("logs/app.log"), "log").unwrap();
+        fs::write(account.join("ranking-events.jsonl"), "{}").unwrap();
+        fs::write(account.join("ranking-events.1.jsonl"), "{}").unwrap();
+
+        collect(&work, &log, &[Some(portable.clone())], false);
+
+        let root = portable_root(&work, &portable);
+        let user = only_account(&root);
+        assert_eq!(user, root.join("user/abcd1234"));
+        assert!(root.join("machine/logs/service.log").is_file());
+        assert!(!root.join("machine/data").exists());
+        assert!(user.join("logs/app.log").is_file());
+        assert!(user.join("data/ranking-events.jsonl").is_file());
+        assert!(user.join("data/ranking-events.1.jsonl").is_file());
+        crate::manifest::write(&work, "ranking", "skipped").unwrap();
+        let manifest = fs::read_to_string(work.join("manifest.json")).unwrap();
+        assert!(!manifest.to_ascii_lowercase().contains("-settings."));
+        assert!(manifest.contains("No Lertaro settings files or backups are included."));
+    }
+
+    #[test]
+    fn declining_settings_keeps_installed_logs_and_ranking_records() {
+        let directory = fixture("installed-no-settings", false);
+        let log = log_in(&directory);
+        let source = directory.join("Lertaro");
+        let state = directory.join("bundle/state/user");
+        fs::create_dir_all(source.join("logs")).unwrap();
+        fs::write(source.join("logs/app.log"), "log").unwrap();
+        fs::write(source.join("plugin-settings.json"), "{}").unwrap();
+        fs::write(source.join("user-settings.legacy-1.json"), "{}").unwrap();
+        fs::write(source.join("machine-settings.json.bak.1"), "{}").unwrap();
+        fs::write(source.join("ranking-events.jsonl"), "{}").unwrap();
+
+        collect_state(&state, &source, &log, false);
+
+        assert!(state.join("logs/app.log").is_file());
+        assert!(state.join("data/ranking-events.jsonl").is_file());
+        assert_eq!(fs::read_dir(state.join("data")).unwrap().count(), 1);
+    }
+
     /// The hash is why a bundle cannot be read as a timeline: the same machine holds one folder per
     /// hash spelling of an account and one for the service's SYSTEM identity, each a different
     /// generation of settings. The date says which is which.
@@ -458,7 +529,7 @@ mod tests {
         fs::create_dir_all(&account).unwrap();
         fs::write(account.join("user-settings.json"), "{}").unwrap();
 
-        collect_portable(&work, &log, &portable.join("Data"));
+        collect_portable(&work, &log, &portable.join("Data"), true);
         let root = portable_root(&work, &portable);
         let dated = only_account(&root);
         let name = dated.file_name().unwrap().to_string_lossy().into_owned();
@@ -513,7 +584,7 @@ mod tests {
         }
         fs::write(account.join("ContentIndex/index.bin"), "cache").unwrap();
 
-        collect_portable(&work, &log, &portable.join("Data"));
+        collect_portable(&work, &log, &portable.join("Data"), true);
         let mut taken = fs::read_dir(only_account(&portable_root(&work, &portable)).join("data"))
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -544,7 +615,7 @@ mod tests {
         fs::create_dir_all(&account).unwrap();
         fs::write(account.join("ranking-events.jsonl"), "{}\n").unwrap();
 
-        collect_portable(&work, &log, &portable.join("Data"));
+        collect_portable(&work, &log, &portable.join("Data"), true);
         let taken = only_account(&portable_root(&work, &portable));
         assert_eq!(
             taken.file_name().unwrap().to_string_lossy(),
@@ -569,6 +640,7 @@ mod tests {
         fs::create_dir_all(source.join("logs")).unwrap();
         fs::write(source.join("logs/app.log"), "installed").unwrap();
         for name in [
+            "machine-settings.json",
             "user-settings.json",
             "user-settings.json.bak.1",
             "plugin-settings.json",
@@ -579,7 +651,7 @@ mod tests {
             fs::write(source.join(name), name).unwrap();
         }
 
-        collect_state(&work.join("state/user"), &source, &log);
+        collect_state(&work.join("state/user"), &source, &log, true);
         let state = work.join("state/user");
         assert_eq!(
             fs::read_to_string(state.join("logs/app.log")).unwrap(),
@@ -593,6 +665,7 @@ mod tests {
         assert_eq!(
             taken,
             [
+                "machine-settings.json",
                 "plugin-settings.json",
                 "ranking-events.jsonl",
                 "user-settings.json",
@@ -600,6 +673,9 @@ mod tests {
             ],
             "the search history or the private key rode along"
         );
+        crate::manifest::write(&work, "crash", "skipped").unwrap();
+        let manifest = fs::read_to_string(work.join("manifest.json")).unwrap();
+        assert!(manifest.contains("Included with permission."));
     }
 
     /// A folder whose live file is gone still says when the app last wrote, read off its newest

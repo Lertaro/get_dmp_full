@@ -8,7 +8,7 @@
 
 use std::{fs, io, path::Path};
 
-use crate::error_log::local_timestamp;
+use crate::{error_log::local_timestamp, logs};
 
 const MANIFEST: &str = "manifest.json";
 
@@ -52,17 +52,23 @@ pub(crate) fn write(work_dir: &Path, purpose: &str, dump: &str) -> io::Result<()
          the query and of the path; every other field is a number (section, score, type rank, index-rule \
          priority, history tier, match shape, name length, depth, extension class). No query text, path \
          or file name is in it.\",\n");
+    let settings = if files
+        .iter()
+        .any(|(name, _)| Path::new(name).file_name().is_some_and(logs::is_settings))
+    {
+        "Included with permission. Settings files and backups are copied as-is and may contain \
+         personal paths, search rules and plugin configuration."
+    } else {
+        "No Lertaro settings files or backups are included."
+    };
+    json.push_str(&format!("    \"settings\": {},\n", quote(settings)));
     json.push_str(
-        "    \"settings\": \"user-settings.json and plugin-settings.json are copied verbatim: \
-         they hold the paths, rules and folders you configured.\",\n",
+        "    \"notCollected\": \"The collector skips search history files, index caches and \
+         private keys in Lertaro data folders.\",\n",
     );
     json.push_str(
-        "    \"notCollected\": \"search history, index cache, clipboard, browser data, \
-         credentials, other applications' files.\",\n",
-    );
-    json.push_str(
-        "    \"dump\": \"when dump is mini or full, the dump is a raw memory snapshot and can \
-         contain what was on screen, the clipboard and live tokens.\"\n",
+        "    \"dump\": \"New and existing memory dumps may contain private text, clipboard \
+         contents and live tokens.\"\n",
     );
     json.push_str("  }\n");
     json.push_str("}\n");
